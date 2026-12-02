@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -44,7 +46,17 @@ public static class Extensions
 
         builder.Services.ConfigureHttpClientDefaults(http =>
         {
-            http.AddStandardResilienceHandler();                        // retry, timeout, circuit breaker (детально — Лаб. 07)
+            http.AddStandardResilienceHandler(options =>
+            {
+                options.Retry.MaxRetryAttempts = 2;
+                options.Retry.Delay = TimeSpan.FromMilliseconds(250);
+                options.Retry.UseJitter = true;
+                options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(15);
+                options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(5);
+                options.CircuitBreaker.MinimumThroughput = 10;
+                options.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(30);
+                options.CircuitBreaker.BreakDuration = TimeSpan.FromSeconds(10);
+            });
             http.AddServiceDiscovery();                                 // http://orders-api -> реальна адреса від Aspire
             http.AddHttpMessageHandler<CorrelationIdHandler>();         // наскрізний CorrelationId
         });
@@ -75,6 +87,7 @@ public static class Extensions
                     ? new AlwaysOnSampler()
                     : new ParentBasedSampler(new TraceIdRatioBasedSampler(samplingRatio)))
                 .AddSource(appName)                                                  // власні spans (Activity API)
+                .AddSource("Orders.Bll", "Catalog.Bll", "Reviews.Application")
                 .AddSource("MongoDB.Driver.Core.Extensions.DiagnosticSources")       // трасування MongoDB
                 .AddAspNetCoreInstrumentation()                                      // вхідні HTTP-запити
                 .AddHttpClientInstrumentation()                                      // вихідні HTTP-виклики
@@ -96,13 +109,22 @@ public static class Extensions
 
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
-        app.MapHealthChecks("/health/ready");
-        app.MapHealthChecks("/health");                                              // усі перевірки (включно з БД)
+        static Task WriteDetails(HttpContext context, HealthReport report)
+        {
+            context.Response.ContentType = "application/json";
+            return context.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                status = report.Status.ToString(),
+                checks = report.Entries.Select(e => new { name = e.Key, status = e.Value.Status.ToString(), description = e.Value.Description, duration = e.Value.Duration.TotalMilliseconds })
+            }));
+        }
+        app.MapHealthChecks("/health/ready", new HealthCheckOptions { ResponseWriter = WriteDetails });
+        app.MapHealthChecks("/health", new HealthCheckOptions { ResponseWriter = WriteDetails });
         app.MapHealthChecks("/alive", new HealthCheckOptions                         // лише «процес живий»
         {
-            Predicate = r => r.Tags.Contains("live")
+            Predicate = r => r.Tags.Contains("live"), ResponseWriter = WriteDetails
         });
-        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = r => r.Tags.Contains("live") });
+        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = r => r.Tags.Contains("live"), ResponseWriter = WriteDetails });
         return app;
     }
 }

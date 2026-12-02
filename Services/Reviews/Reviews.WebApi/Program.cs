@@ -4,11 +4,16 @@ using Reviews.Infrastructure;
 using Reviews.WebApi.Middleware;
 using Serilog;
 using Serilog.Context;
+using Platform.ServiceDefaults;
+using Reviews.WebApi.Grpc;
+using Reviews.WebApi.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.AddRedisDistributedCache("cache");
+builder.AddRedisClient("cache");
+builder.Services.AddStackExchangeRedisCache(o => o.Configuration = builder.Configuration.GetConnectionString("cache"));
 builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
+builder.Services.AddHealthChecks().AddCheck<RedisHealthCheck>("redis", failureStatus: Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
 
 builder.Host.UseSerilog((ctx, cfg) => cfg
     .ReadFrom.Configuration(ctx.Configuration)
@@ -28,6 +33,8 @@ builder.Services.AddAutoMapper(cfg =>
 });
 
 builder.Services.AddControllers();
+builder.Services.AddGrpc(o => o.Interceptors.Add<GrpcLoggingInterceptor>());
+builder.Services.AddGrpcHealthChecks();
 builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx =>
     ctx.ProblemDetails.Extensions["traceId"] = ctx.HttpContext.TraceIdentifier);
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
@@ -52,6 +59,8 @@ app.UseSwaggerUI();
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 app.MapDefaultEndpoints();
 app.MapControllers();
+app.MapGrpcService<ReviewGrpcService>();
+app.MapGrpcHealthChecksService();
 
 app.Run();
 

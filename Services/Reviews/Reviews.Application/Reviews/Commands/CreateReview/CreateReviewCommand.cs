@@ -1,6 +1,7 @@
 using FluentValidation;
 using MediatR;
 using Reviews.Application.Common.Interfaces;
+using Reviews.Application.Common.Behaviors;
 using Reviews.Domain.Entities;
 using Reviews.Domain.Interfaces;
 using Reviews.Domain.ValueObjects;
@@ -9,7 +10,7 @@ namespace Reviews.Application.Reviews.Commands.CreateReview;
 
 public record CreateReviewCommand(long ProductId, string ProductName, string AuthorId, string AuthorName,
                                   int Rating, string? Text, IReadOnlyList<string>? Photos = null)
-    : ICommand<string>;
+    : ICommand<string>, IInvalidateReviewCache;
 
 public class CreateReviewCommandHandler(IReviewRepository reviews)
     : IRequestHandler<CreateReviewCommand, string>

@@ -2,11 +2,15 @@ using FluentValidation;
 using MediatR;
 using Reviews.Application.Common.Interfaces;
 using Reviews.Application.Common.Models;
+using Reviews.Application.Common.Behaviors;
 
 namespace Reviews.Application.Reviews.Queries.GetReviewsList;
 
 public record GetReviewsListQuery(long? ProductId, string? Search = null, int Page = 1, int PageSize = 20)
-    : IQuery<PagedResult<ReviewDto>>;
+    : IQuery<PagedResult<ReviewDto>>, ICacheableQuery
+{
+    public string CacheKey => $"reviews:list:{ProductId?.ToString() ?? "all"}:{Search ?? "none"}:{Page}:{PageSize}";
+}
 
 public class GetReviewsListQueryHandler(IReviewQueries queries)
     : IRequestHandler<GetReviewsListQuery, PagedResult<ReviewDto>>

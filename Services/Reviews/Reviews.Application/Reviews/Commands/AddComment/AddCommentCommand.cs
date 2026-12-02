@@ -3,6 +3,7 @@ using FluentValidation;
 using MediatR;
 using MongoDB.Bson;
 using Reviews.Application.Common.Interfaces;
+using Reviews.Application.Common.Behaviors;
 using Reviews.Domain.Exceptions;
 using Reviews.Domain.Interfaces;
 using Reviews.Domain.ValueObjects;
@@ -10,7 +11,7 @@ using Reviews.Domain.ValueObjects;
 namespace Reviews.Application.Reviews.Commands.AddComment;
 
 public record AddCommentCommand(string ReviewId, string AuthorId, string AuthorName, string Text, int? ExpectedVersion = null)
-    : ICommand<ReviewDto>;
+    : ICommand<ReviewDto>, IInvalidateReviewCache;
 
 public class AddCommentCommandHandler(IReviewRepository reviews, IMapper mapper)
     : IRequestHandler<AddCommentCommand, ReviewDto>

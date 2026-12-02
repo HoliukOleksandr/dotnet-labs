@@ -4,10 +4,11 @@ using MongoDB.Bson;
 using Reviews.Application.Common.Interfaces;
 using Reviews.Domain.Exceptions;
 using Reviews.Domain.Interfaces;
+using Reviews.Application.Common.Behaviors;
 
 namespace Reviews.Application.Reviews.Commands.DeleteReview;
 
-public record DeleteReviewCommand(string Id) : ICommand;
+public record DeleteReviewCommand(string Id) : ICommand, IInvalidateReviewCache;
 
 public class DeleteReviewCommandHandler(IReviewRepository reviews) : IRequestHandler<DeleteReviewCommand>
 {

@@ -3,6 +3,7 @@ using FluentValidation;
 using MediatR;
 using MongoDB.Bson;
 using Reviews.Application.Common.Interfaces;
+using Reviews.Application.Common.Behaviors;
 using Reviews.Domain.Exceptions;
 using Reviews.Domain.Interfaces;
 
@@ -10,7 +11,7 @@ namespace Reviews.Application.Reviews.Commands.UpdateReview;
 
 /// <summary>ExpectedVersion (з If-Match/ETag) — необов'язкова: якщо вказана й не збігається з поточною, буде 409.</summary>
 public record UpdateReviewCommand(string Id, int Rating, string? Text, int? ExpectedVersion = null)
-    : ICommand<ReviewDto>;
+    : ICommand<ReviewDto>, IInvalidateReviewCache;
 
 public class UpdateReviewCommandHandler(IReviewRepository reviews, IMapper mapper)
     : IRequestHandler<UpdateReviewCommand, ReviewDto>

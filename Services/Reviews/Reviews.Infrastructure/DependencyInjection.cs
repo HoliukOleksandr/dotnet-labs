@@ -30,7 +30,8 @@ public static class DependencyInjection
         services.AddHostedService<IndexCreationService>();
         services.AddHostedService<DataSeedingService>();
 
-        services.AddHealthChecks().AddCheck<MongoHealthCheck>("mongodb");
+        services.AddHealthChecks()
+            .AddCheck<MongoHealthCheck>("mongodb", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
         return services;
     }
 }

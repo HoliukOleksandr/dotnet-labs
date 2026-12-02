@@ -12,16 +12,16 @@ var reviewsDb = mongo.AddDatabase("ReviewsDb");
 var redis = builder.AddRedis("cache").WithDataVolume();
 
 var orders = builder.AddProject<Projects.Orders_Api>("orders-api")
-    .WithReference(ordersDb)
-    .WaitFor(ordersDb).WithHttpHealthCheck("/health/ready");
+    .WithReference(ordersDb).WithReference(redis)
+    .WaitFor(ordersDb).WaitFor(redis).WithHttpHealthCheck("/health/ready");
 
 var catalog = builder.AddProject<Projects.Catalog_Api>("catalog-api")
-    .WithReference(catalogDb)
-    .WaitFor(catalogDb).WithHttpHealthCheck("/health/ready");
+    .WithReference(catalogDb).WithReference(redis)
+    .WaitFor(catalogDb).WaitFor(redis).WithHttpHealthCheck("/health/ready");
 
 var reviews = builder.AddProject<Projects.Reviews_WebApi>("reviews-api")
-    .WithReference(reviewsDb)
-    .WaitFor(reviewsDb).WithHttpHealthCheck("/health/ready");
+    .WithReference(reviewsDb).WithReference(redis)
+    .WaitFor(reviewsDb).WaitFor(redis).WithHttpHealthCheck("/health/ready");
 
 var aggregator = builder.AddProject<Projects.Platform_Aggregator>("aggregator")
     .WithReference(orders).WithReference(catalog).WithReference(reviews).WithReference(redis)

@@ -18,6 +18,7 @@ public static class DependencyInjection
             cfg.AddOpenBehavior(typeof(LoggingBehavior<,>));          // 1 — зовнішній
             cfg.AddOpenBehavior(typeof(ValidationBehavior<,>));       // 2
             cfg.AddOpenBehavior(typeof(PerformanceBehavior<,>));      // 3 — біля обробника
+            cfg.AddOpenBehavior(typeof(CacheBehavior<,>));
         });
 
         services.AddValidatorsFromAssembly(assembly);                 // усі AbstractValidator<T>

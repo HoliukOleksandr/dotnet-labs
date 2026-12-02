@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Orders.Bll.Dtos;
 using Orders.Bll.Services;
+using Orders.Api.Metrics;
 
 namespace Orders.Api.Controllers;
 
@@ -8,7 +9,7 @@ namespace Orders.Api.Controllers;
 [ApiController]
 [Route("api/orders")]
 [Produces("application/json")]
-public class OrdersController(IOrderService orders) : ControllerBase
+public class OrdersController(IOrderService orders, BusinessMetrics metrics) : ControllerBase
 {
     /// <summary>Замовлення з деталями та позиціями.</summary>
     [HttpGet("{id:long}")]
@@ -34,7 +35,9 @@ public class OrdersController(IOrderService orders) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<OrderDto>> Create(CreateOrderDto input, CancellationToken ct)
     {
+        using var measurement = metrics.Track("create");
         var created = await orders.CreateAsync(input, ct);
+        metrics.OrderCreated();
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 

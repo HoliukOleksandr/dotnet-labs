@@ -1,0 +1,6 @@
+syntax = "proto3";
+option csharp_namespace = "Catalog.Api.Protos";
+package catalog;
+service ProductRpc { rpc GetProduct (ProductLookup) returns (ProductMessage); }
+message ProductLookup { int64 id = 1; }
+message ProductMessage { int64 id = 1; string name = 2; string sku = 3; double price = 4; int32 available_stock = 5; bool is_active = 6; }

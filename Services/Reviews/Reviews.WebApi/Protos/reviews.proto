@@ -1,0 +1,7 @@
+syntax = "proto3";
+option csharp_namespace = "Reviews.WebApi.Protos";
+package reviews;
+service ReviewRpc { rpc GetProductReviews (ReviewsLookup) returns (ReviewsMessage); }
+message ReviewsLookup { int64 product_id = 1; int32 page_size = 2; }
+message ReviewsMessage { repeated ReviewMessage items = 1; int32 total_count = 2; }
+message ReviewMessage { string id = 1; int64 product_id = 2; string product_name = 3; string author_name = 4; int32 rating = 5; string text = 6; int32 comments_count = 7; }

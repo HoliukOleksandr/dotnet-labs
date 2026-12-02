@@ -12,6 +12,7 @@ namespace Orders.Bll.Services;
 /// <summary>Єдиний власник бізнес-логіки замовлень; контролери лише викликають ці методи.</summary>
 public sealed class OrderService(IUnitOfWork uow, IMapper mapper, ILogger<OrderService> logger) : IOrderService
 {
+    private static readonly System.Diagnostics.ActivitySource ActivitySource = new("Orders.Bll");
     private const string Actor = "api";
 
     public async Task<OrderDto> GetByIdAsync(long id, CancellationToken ct = default)
@@ -35,6 +36,7 @@ public sealed class OrderService(IUnitOfWork uow, IMapper mapper, ILogger<OrderS
 
     public async Task<OrderDto> CreateAsync(CreateOrderDto input, CancellationToken ct = default)
     {
+        using var activity = ActivitySource.StartActivity("orders.order.create");
         // --- бізнес-валідація (потрібен стан із БД) ---
         if (!await uow.Customers.ExistsAsync(input.CustomerId, ct))
             throw new NotFoundException($"Customer {input.CustomerId} not found");

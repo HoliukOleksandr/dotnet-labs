@@ -3,12 +3,18 @@ using Orders.Bll.Mapping;
 using Orders.Bll.Services;
 using Orders.Dal;
 using Orders.Dal.Abstractions;
+using Orders.Api.Grpc;
+using Platform.ServiceDefaults;
+using Orders.Api.Metrics;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.AddRedisDistributedCache("cache");
+builder.AddRedisClient("cache");
+builder.Services.AddStackExchangeRedisCache(o => o.Configuration = builder.Configuration.GetConnectionString("cache"));
 builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
+builder.Services.AddHealthChecks().AddCheck<Orders.Api.HealthChecks.RedisHealthCheck>("redis", failureStatus: Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
+builder.Services.AddHealthChecks().AddSqlServer(connectionString: builder.Configuration.GetConnectionString("OrdersDb")!, name: "sqlserver", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
 
 // Рядок підключення з appsettings.json; перевизначається змінною оточення ConnectionStrings__OrdersDb
 // (саме так його передає .NET Aspire AppHost).
@@ -36,6 +42,9 @@ builder.Services.AddAutoMapper(cfg =>
 });
 
 builder.Services.AddControllers();
+builder.Services.AddSingleton<BusinessMetrics>();
+builder.Services.AddGrpc(o => o.Interceptors.Add<GrpcLoggingInterceptor>());
+builder.Services.AddGrpcHealthChecks();
 
 // Помилки: ProblemDetails + глобальний обробник доменних винятків
 builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx =>
@@ -56,6 +65,8 @@ app.UseSwaggerUI();
 
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 app.MapControllers();
+app.MapGrpcService<OrderGrpcService>();
+app.MapGrpcHealthChecksService();
 app.MapDefaultEndpoints();
 
 app.Run();

@@ -1,0 +1,7 @@
+syntax = "proto3";
+option csharp_namespace = "Orders.Api.Protos";
+package orders;
+service OrderRpc { rpc GetOrder (OrderLookup) returns (OrderMessage); }
+message OrderLookup { int64 id = 1; }
+message OrderMessage { int64 id = 1; int64 customer_id = 2; string status = 3; string order_date = 4; double total_amount = 5; repeated OrderLine items = 6; }
+message OrderLine { int64 product_id = 1; string product_name = 2; int32 units = 3; double unit_price = 4; }

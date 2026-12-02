@@ -10,15 +10,20 @@ using Microsoft.EntityFrameworkCore;
 using Serilog;
 using Serilog.Context;
 using Serilog.Events;
+using Catalog.Api.Grpc;
+using Platform.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.AddRedisDistributedCache("cache");
+builder.AddRedisClient("cache");
+builder.Services.AddStackExchangeRedisCache(o => o.Configuration = builder.Configuration.GetConnectionString("cache"));
 builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
 
 // Рядок підключення: appsettings.json; перевизначається змінною оточення ConnectionStrings__CatalogDb (так передає Aspire)
 var connectionString = builder.Configuration.GetConnectionString("CatalogDb")
     ?? throw new InvalidOperationException("Connection string 'CatalogDb' is missing");
+builder.Services.AddHealthChecks().AddCheck<Catalog.Api.HealthChecks.RedisHealthCheck>("redis", failureStatus: Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
+builder.Services.AddHealthChecks().AddSqlServer(connectionString: connectionString, name: "sqlserver", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
 
 // Serilog: структуровані логи; SQL-команди EF Core на рівні Information (видно 1 запит для eager, 2 — для explicit)
 builder.Host.UseSerilog((ctx, cfg) => cfg
@@ -44,6 +49,8 @@ builder.Services.AddAutoMapper(cfg =>
 builder.Services.AddValidatorsFromAssemblyContaining<CreateProductDtoValidator>();
 
 builder.Services.AddControllers();
+builder.Services.AddGrpc(o => o.Interceptors.Add<GrpcLoggingInterceptor>());
+builder.Services.AddGrpcHealthChecks();
 builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx =>
     ctx.ProblemDetails.Extensions["traceId"] = ctx.HttpContext.TraceIdentifier);
 builder.Services.AddExceptionHandler<DomainExceptionHandler>();
@@ -71,6 +78,8 @@ app.UseSwagger();
 app.UseSwaggerUI();
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 app.MapControllers();
+app.MapGrpcService<ProductGrpcService>();
+app.MapGrpcHealthChecksService();
 app.MapDefaultEndpoints();
 
 // Міграції + ідемпотентний програмний сідінг (вимикається в Production і налаштуваннями)

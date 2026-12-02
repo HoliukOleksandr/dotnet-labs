@@ -419,3 +419,36 @@ curl $BASE/api/reviews/000000000000000000000000                # 404
 | `reviews.productId` | `ReviewsDb` | Catalog | лише ідентифікатор, без FK |
 | `reviews.productName` | `ReviewsDb` | Catalog | денормалізовано для читання; оновлюється подіями з Каталогу (Лаб. 08) |
 | `reviews.author.userId`, `displayName` | `ReviewsDb` | Orders (Customers) | ідентифікатор і знімок імені на момент відгуку |
+
+## Платформа (Лаб. 05–07)
+
+### Запуск
+
+Потрібні .NET 10 SDK і Docker із запущеним SQL Server, MongoDB та Redis контейнерами.
+
+```powershell
+dotnet user-secrets set "Parameters:sql-password" "<сильний-пароль>" --project Platform.AppHost
+dotnet run --project Platform.AppHost
+```
+
+AppHost піднімає три бази з постійними томами, усі сервіси, агрегатор і Gateway. Зовнішній клієнт ходить через Gateway; шляхи `/api/orders`, `/api/catalog`, `/api/reviews` проксійовані до сервісів, `/api/overview/products/{id}` повертає зведення товару. Додайте `?orderId=123`, щоб включити замовлення у gRPC-агрегацію. Dashboard Aspire показує логи, трейси, метрики й стан ресурсів.
+
+OrdersDb потребує одноразового застосування `db/p1/schema.sql`, `procedures.sql` і `seed.sql`; CatalogDb виконує EF-міграції під час запуску; ReviewsDb створює індекси й тестові документи автоматично.
+
+### Кеш і gRPC
+
+Каталог і відгуки використовують L1 `IMemoryCache` з обмеженням 10 000 записів та L2 Redis. Недоступний Redis не зупиняє читання з БД. Успішні записи скидають відповідний ключ кешу; кеш агрегатора має TTL 30 секунд, локальна копія — 20 секунд.
+
+Агрегатор викликає gRPC-клієнтів паралельно через `Task.WhenAll`. Каталог і замовлення — критичні залежності, повторюються до двох разів для `Unavailable`, `ResourceExhausted` і `DeadlineExceeded`; відгуки некритичні й повертаються з попередженням після першої невдачі. Кожен виклик обмежено п'ятьма секундами. `X-Correlation-Id` переноситься в gRPC metadata.
+
+### Resilience та сигнали
+
+| Клієнт | Retry | Circuit breaker | Таймаут | Причина |
+|---|---|---|---|---|
+| HTTP-клієнти платформи | 2 спроби, exponential backoff із jitter | 10 збоїв у вікні 30 с; пауза 10 с | 5 с на спробу, 15 с загалом | Захист від коротких мережевих збоїв |
+| gRPC Orders і Catalog | 2 повтори статусів `Unavailable`, `ResourceExhausted`, `DeadlineExceeded` | Спільний стандартний HTTP resilience handler | 5 с на виклик | Дані потрібні для критичного сценарію замовлення |
+| gRPC Reviews | без повтору | Спільний стандартний HTTP resilience handler | 5 с на виклик | Відгуки можуть бути відсутні в частковій відповіді |
+
+`/health/live` перевіряє процес; `/health/ready` показує деталі кожної залежності. SQL Server і MongoDB роблять сервіс Not Healthy при недоступності, Redis дає `Degraded` і активує fallback. Aggregator перевіряє залежності gRPC Health Checking Protocol.
+
+Власні метрики замовлень: `orders.created`, `orders.operation.duration`, `orders.operations.in_flight`. Метрики кешу: `cache.hits`, `cache.misses`, `cache.operation.duration` із низькокардинальними тегами. OTLP-експорт автоматично налаштовується Aspire.
