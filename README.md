@@ -25,6 +25,8 @@ Services/Orders/             мікросервіс «Замовлення» (AD
   Orders.Api/ Orders.Bll/ Orders.Dal/ Orders.Domain/ Orders.Tests/
 Services/Catalog/            мікросервіс «Каталог» (EF Core, Лаб. 03)
   Catalog.Api/ (+Dockerfile) Catalog.Bll/ Catalog.Dal/ (Migrations/) Catalog.Domain/ Catalog.Tests/
+Services/Reviews/            мікросервіс «Відгуки» (Clean Architecture + CQRS + MongoDB, Лаб. 04)
+  Reviews.Domain/ Reviews.Application/ Reviews.Infrastructure/ Reviews.WebApi/ Reviews.Tests/
 ```
 
 ## Вимоги
@@ -323,3 +325,97 @@ curl -X POST $BASE/api/products/1/stock/remove -H "Content-Type: application/jso
 |---|---|---|---|
 | `Products.Name`, `Price`, `AvailableStock` | `CatalogEfDb` (Catalog) | Catalog — власник | змінюються лише через API каталогу |
 | `Products.Name`, `Price`, `Stock` (локальна копія) | `OrdersDb` | Catalog | оновлюється подіями з Каталогу (Лаб. 08) |
+
+
+---
+
+# Практичне заняття №04 — Clean Architecture, CQRS, MediatR і MongoDB
+
+Мікросервіс **Reviews** (Проєкт №3 з Лаб. 01, база `ReviewsDb`, колекція `reviews`) реалізовано за Clean Architecture: чотири шари, команди й запити MediatR, наскрізна валідація через Pipeline Behaviors, MongoDB з BSON-мапінгом без атрибутів у домені.
+
+## Шари й залежності
+```
+Reviews.WebApi ──► Reviews.Application ──► Reviews.Domain
+      │                    ▲
+      └──► Reviews.Infrastructure ──► (Application, Domain)
+```
+| Шар | Вміст |
+|---|---|
+| `Reviews.Domain` | `BaseEntity`, `ValueObject`, `Review`, `Comment`, `Author`, `DomainException`, `IReviewRepository`. Єдина залежність — пакет `MongoDB.Bson` (лише тип `ObjectId`), **жодних посилань на інші проєкти** |
+| `Reviews.Application` | команди й запити MediatR, обробники, валідатори, behaviors, `IReviewQueries`, `ReviewProfile` (AutoMapper). Залежить лише від Domain |
+| `Reviews.Infrastructure` | `MongoDbContext`, `MongoMappings` (`BsonClassMap`), `ReviewRepository`, `ReviewQueries`, індекси, сідінг, health check. Реалізує інтерфейси внутрішніх шарів |
+| `Reviews.WebApi` | `ApiController` (ISender), `ReviewsController`, `Program.cs`, глобальний обробник помилок |
+
+## Запуск
+Потрібна MongoDB (локально на `localhost:27017` або в Docker: `docker run -d --name mongo -p 27017:27017 mongo:7`).
+```bash
+dotnet run --project Platform.AppHost                      # усі сервіси, у Dashboard є reviews-api
+dotnet run --project Services/Reviews/Reviews.WebApi       # лише Reviews
+```
+Swagger: адреса `reviews-api` з Dashboard (або http://localhost:5380). Health check: `/health`.
+
+Налаштування в `Reviews.WebApi/appsettings.json`: `MongoDb:ConnectionString`, `MongoDb:DatabaseName` (параметри пулу й таймаутів — у рядку підключення: `maxPoolSize`, `serverSelectionTimeoutMS`), `Seeding:Enabled`, `LuckyPenny:LicenseKey` (безкоштовний Community-ключ MediatR/AutoMapper з automapper.io; без нього працює з повідомленням у лозі). Через Aspire рядок підключення передається змінною `ConnectionStrings__ReviewsDb` і має пріоритет.
+
+При старті сервіс **автоматично** створює індекси (`IndexCreationService`) і виконує ідемпотентний сідінг (`ReviewSeeder`: нічого не додає, якщо колекція не порожня; вимикається в Production або `Seeding:Enabled=false`). Колекція `reviews` спільна з Лаб. 01: якщо вона вже наповнена скриптом `db/p3/seed.js`, сервіс працює з тими самими документами.
+
+## CQRS (MediatR)
+| Тип | Операція | Обробник |
+|---|---|---|
+| Command | `CreateReviewCommand`, `UpdateReviewCommand`, `DeleteReviewCommand`, `AddCommentCommand` | працюють через `IReviewRepository` |
+| Query | `GetReviewByIdQuery`, `GetReviewsListQuery`, `GetReviewsCursorQuery` | працюють через `IReviewQueries` (aggregation pipeline з проєкцією у `ReviewDto`) |
+
+Жоден контролер чи обробник не звертається до `IMongoCollection` напряму. Пагінація (`skip/limit`), фільтр (`$match`), повнотекстовий пошук (`$text`) і підрахунок виконуються в MongoDB. Курсорна пагінація — `GET /api/reviews/cursor?productId=1&after=<nextCursor>`.
+
+## Pipeline Behaviors
+Порядок реєстрації = порядок виконання: `LoggingBehavior` (зовнішній) → `ValidationBehavior` → `PerformanceBehavior` (біля обробника) → обробник.
+- `ValidationBehavior` виконує всі `IValidator<TRequest>`, збирає всі помилки й кидає `ValidationException` — обробник **не викликається**.
+- Валідатори перевіряють, зокрема, коректність `ObjectId` (`ObjectId.TryParse`) і через асинхронне правило з запитом до MongoDB — що автор ще не залишав відгук на цей товар.
+- `PerformanceBehavior` попереджає в лозі про операції довші за 500 мс.
+
+## MongoDB
+- **BSON-мапінг** — `BsonClassMap` в Infrastructure; домен без атрибутів. Приватні поля `_comments`, `_photos` мапляться на `comments`, `photos`; незмінні Value Objects створюються через конструктор (`MapCreator`). Імена полів — camelCase, як у Лаб. 01.
+- **Optimistic concurrency:** поле `version`; `UpdateAsync` застосовує зміни лише до документа з очікуваною версією (`UpdateOne` з `$set` + `$inc`, тож додаткові поля гнучкої схеми не затираються). Заголовки: `GET` повертає `ETag: "<версія>"`, `PUT`/`POST comments` приймають `If-Match: "<версія>"`; застарілу версію відхиляє 409.
+- **Індекси** (`IndexCreationService`): складений `{productId:1, createdAt:-1}`, text `{text, productName}`, унікальний `{productId:1, author.userId:1}` (один відгук від автора на товар).
+
+## Помилки (ProblemDetails)
+| Виняток | HTTP |
+|---|---|
+| `NotFoundException` | 404 |
+| `ValidationException` (FluentValidation) | 400 (ValidationProblemDetails, усі помилки по полях) |
+| `DomainException` | 400 |
+| `ConflictException` (у т. ч. конфлікт версій) | 409 |
+| `MongoWriteException` DuplicateKey | 409 (інші помилки запису — 400) |
+| `MongoConnectionException`, `TimeoutException` | 503 |
+| решта | 500 (деталі лише в Development) |
+
+## Приклади запитів
+```bash
+BASE=http://localhost:5380
+curl "$BASE/api/reviews?productId=1&page=1&pageSize=5"
+curl "$BASE/api/reviews?search=екран"                          # text-індекс
+curl "$BASE/api/reviews/cursor?productId=1&pageSize=2"        # курсорна пагінація
+curl -i $BASE/api/reviews/<id>                                 # ETag: "0"
+curl -X POST $BASE/api/reviews -H "Content-Type: application/json" \
+     -d '{"productId":3,"productName":"Клавіатура K550","authorId":"u-50","authorName":"Тест","rating":5,"text":"Ок"}'   # 201 + Location
+curl -X POST $BASE/api/reviews -H "Content-Type: application/json" \
+     -d '{"productId":3,"productName":"Клавіатура K550","authorId":"u-50","authorName":"Тест","rating":5,"text":"Ок"}'   # 400/409: дублікат
+curl -X POST $BASE/api/reviews -H "Content-Type: application/json" \
+     -d '{"productId":3,"productName":"X","authorId":"u-51","authorName":"Тест","rating":10,"text":"x"}'                # 400, обробник не викликається
+curl -X PUT $BASE/api/reviews/<id> -H "Content-Type: application/json" -H 'If-Match: "0"' -d '{"rating":4,"text":"Оновлено"}'   # 200, ETag "1"
+curl -X PUT $BASE/api/reviews/<id> -H "Content-Type: application/json" -H 'If-Match: "0"' -d '{"rating":3,"text":"Застаріла версія"}'  # 409
+curl $BASE/api/reviews/000000000000000000000000                # 404
+```
+
+## Перевірка перед здачею
+- `Reviews.Domain.csproj` не має `ProjectReference`.
+- Команда з `rating: 10` → 400, а в лозі `LoggingBehavior` після «Handling …» немає запису про виконання обробника (лише «did not complete»).
+- У Compass / `mongosh`: `db.reviews.find()` — камелкейс, вкладені `author` і `comments`, без `_comments`; `db.reviews.getIndexes()` — складений, text і унікальний індекси.
+- Повторний відгук того ж автора на той самий товар — 400/409; повторний запуск не дублює seed.
+- `dotnet test Platform.slnx`.
+
+## Політика дублювання (доповнення)
+| Поле | Де зберігається | Джерело | Політика |
+|---|---|---|---|
+| `reviews.productId` | `ReviewsDb` | Catalog | лише ідентифікатор, без FK |
+| `reviews.productName` | `ReviewsDb` | Catalog | денормалізовано для читання; оновлюється подіями з Каталогу (Лаб. 08) |
+| `reviews.author.userId`, `displayName` | `ReviewsDb` | Orders (Customers) | ідентифікатор і знімок імені на момент відгуку |

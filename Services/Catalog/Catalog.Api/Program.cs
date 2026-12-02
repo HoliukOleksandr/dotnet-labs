@@ -12,6 +12,9 @@ using Serilog.Context;
 using Serilog.Events;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.AddServiceDefaults();
+builder.AddRedisDistributedCache("cache");
+builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
 
 // Рядок підключення: appsettings.json; перевизначається змінною оточення ConnectionStrings__CatalogDb (так передає Aspire)
 var connectionString = builder.Configuration.GetConnectionString("CatalogDb")
@@ -48,6 +51,7 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
+app.UseMiddleware<Platform.ServiceDefaults.CorrelationIdMiddleware>();
 
 app.UseExceptionHandler();
 
@@ -67,6 +71,7 @@ app.UseSwagger();
 app.UseSwaggerUI();
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 app.MapControllers();
+app.MapDefaultEndpoints();
 
 // Міграції + ідемпотентний програмний сідінг (вимикається в Production і налаштуваннями)
 if (app.Configuration.GetValue("Database:MigrateOnStartup", true))

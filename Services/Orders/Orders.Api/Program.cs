@@ -6,6 +6,9 @@ using Orders.Dal.Abstractions;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.AddServiceDefaults();
+builder.AddRedisDistributedCache("cache");
+builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
 
 // Рядок підключення з appsettings.json; перевизначається змінною оточення ConnectionStrings__OrdersDb
 // (саме так його передає .NET Aspire AppHost).
@@ -43,6 +46,7 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
+app.UseMiddleware<Platform.ServiceDefaults.CorrelationIdMiddleware>();
 
 app.UseExceptionHandler();
 app.UseSerilogRequestLogging();
@@ -52,6 +56,7 @@ app.UseSwaggerUI();
 
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 app.MapControllers();
+app.MapDefaultEndpoints();
 
 app.Run();
 
