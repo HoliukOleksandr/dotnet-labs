@@ -10,7 +10,7 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.AddRedisClient("cache");
+builder.AddRedisClient("cache", settings => settings.DisableHealthChecks = true);
 builder.Services.AddStackExchangeRedisCache(o => o.Configuration = builder.Configuration.GetConnectionString("cache"));
 builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
 builder.Services.AddHealthChecks().AddCheck<Orders.Api.HealthChecks.RedisHealthCheck>("redis", failureStatus: Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
@@ -20,11 +20,6 @@ builder.Services.AddHealthChecks().AddSqlServer(connectionString: builder.Config
 // (саме так його передає .NET Aspire AppHost).
 var connectionString = builder.Configuration.GetConnectionString("OrdersDb")
     ?? throw new InvalidOperationException("Connection string 'OrdersDb' is missing");
-
-builder.Host.UseSerilog((ctx, cfg) => cfg
-    .ReadFrom.Configuration(ctx.Configuration)
-    .Enrich.FromLogContext()
-    .WriteTo.Console());
 
 // DI: Unit of Work — Scoped (один екземпляр і одне з'єднання на HTTP-запит), сервіси — Scoped
 builder.Services.AddScoped<IUnitOfWork>(_ => new UnitOfWork(connectionString));

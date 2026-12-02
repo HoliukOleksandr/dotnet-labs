@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using System.Net.Http.Json;
 using System.Text.Json;
+using System.Net.Http.Json;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Grpc.Core;
@@ -11,12 +11,12 @@ using Platform.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.AddRedisClient("cache");
+builder.AddRedisClient("cache", settings => settings.DisableHealthChecks = true);
 builder.Services.AddStackExchangeRedisCache(o => o.Configuration = builder.Configuration.GetConnectionString("cache"));
 builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
-builder.Services.AddHttpClient("orders", c => c.BaseAddress = new Uri("http://orders-api"));
-builder.Services.AddHttpClient("catalog", c => c.BaseAddress = new Uri("http://catalog-api"));
-builder.Services.AddHttpClient("reviews", c => c.BaseAddress = new Uri("http://reviews-api"));
+builder.Services.AddHttpClient<CatalogHttpClient>(c => c.BaseAddress = new Uri("http://catalog-api"));
+builder.Services.AddHttpClient<ReviewsHttpClient>(c => c.BaseAddress = new Uri("http://reviews-api"));
+builder.Services.AddHttpClient<OrdersHttpClient>(c => c.BaseAddress = new Uri("http://orders-api"));
 builder.Services.AddGrpcClient<ProductRpc.ProductRpcClient>(o => o.Address = new Uri("http://catalog-api"));
 builder.Services.AddGrpcClient<ReviewRpc.ReviewRpcClient>(o => o.Address = new Uri("http://reviews-api"));
 builder.Services.AddGrpcClient<OrderRpc.OrderRpcClient>(o => o.Address = new Uri("http://orders-api"));
@@ -24,6 +24,7 @@ builder.Services.AddHttpClient("orders-health", c => c.BaseAddress = new Uri("ht
 builder.Services.AddHttpClient("catalog-health", c => c.BaseAddress = new Uri("http://catalog-api"));
 builder.Services.AddHttpClient("reviews-health", c => c.BaseAddress = new Uri("http://reviews-api"));
 builder.Services.AddHealthChecks().AddCheck<Platform.Aggregator.GrpcDependencyHealthCheck>("grpc-dependencies", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
+builder.Services.AddHealthChecks().AddCheck<Platform.Aggregator.RedisHealthCheck>("redis", failureStatus: Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
 var app = builder.Build();
 app.MapDefaultEndpoints();
 
@@ -31,7 +32,7 @@ app.MapGet("/api/overview/products/{id:long}", async (long id, long? orderId, Pr
     ReviewRpc.ReviewRpcClient reviewsClient, OrderRpc.OrderRpcClient ordersClient,
     IDistributedCache cache, IMemoryCache memory, ILogger<Program> logger, HttpContext http, CancellationToken ct) =>
 {
-    var key = $"overview:product:{id}";
+    var key = $"overview:product:{id}:order:{orderId?.ToString() ?? "none"}";
     var correlation = http.Request.Headers[Platform.ServiceDefaults.CorrelationIdMiddleware.HeaderName].ToString();
     if (memory.TryGetValue<string>(key, out var l1)) return Results.Content(l1, "application/json");
     string? cached = null;
@@ -62,6 +63,18 @@ app.MapGet("/api/overview/products/{id:long}", async (long id, long? orderId, Pr
     logger.LogInformation("Aggregated product overview {ProductId} with {WarningCount} warnings", id, warnings.Count);
     return Results.Content(payload, "application/json");
 });
+
+app.MapGet("/api/overview-http/products/{id:long}", async (long id, CatalogHttpClient catalogClient,
+    ReviewsHttpClient reviewsClient, CancellationToken ct) =>
+{
+    var catalogTask = Capture(() => catalogClient.GetProductAsync(id, ct));
+    var reviewsTask = Capture(() => reviewsClient.GetByProductAsync(id, ct));
+    var results = await Task.WhenAll(catalogTask, reviewsTask);
+    var warnings = new List<string>();
+    if (results[0].Error is not null) warnings.Add("catalog unavailable");
+    if (results[1].Error is not null) warnings.Add("reviews unavailable");
+    return Results.Ok(new { productId = id, catalog = results[0].Value, reviews = results[1].Value, warnings });
+});
 app.Run();
 
 static async Task<T> RetryGrpc<T>(Func<Task<T>> call, int retries)
@@ -80,4 +93,26 @@ static async Task<(T? Value, Exception? Error)> AsResult<T>(Task<T> task)
 {
     try { return (await task, null); }
     catch (Exception ex) { return (default, ex); }
+}
+
+static async Task<(T? Value, Exception? Error)> Capture<T>(Func<Task<T>> call)
+{
+    try { return (await call(), null); }
+    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+    { return (default, ex); }
+}
+
+public sealed class CatalogHttpClient(HttpClient client)
+{
+    public Task<JsonElement> GetProductAsync(long id, CancellationToken ct) => client.GetFromJsonAsync<JsonElement>($"/api/products/{id}", ct)!;
+}
+
+public sealed class ReviewsHttpClient(HttpClient client)
+{
+    public Task<JsonElement> GetByProductAsync(long id, CancellationToken ct) => client.GetFromJsonAsync<JsonElement>($"/api/reviews?productId={id}&page=1&pageSize=5", ct)!;
+}
+
+public sealed class OrdersHttpClient(HttpClient client)
+{
+    public Task<JsonElement> GetOrderAsync(long id, CancellationToken ct) => client.GetFromJsonAsync<JsonElement>($"/api/orders/{id}", ct)!;
 }

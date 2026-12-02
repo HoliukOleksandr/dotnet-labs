@@ -2,24 +2,18 @@ using Reviews.Application;
 using Reviews.Application.Mapping;
 using Reviews.Infrastructure;
 using Reviews.WebApi.Middleware;
-using Serilog;
 using Serilog.Context;
+using Serilog;
 using Platform.ServiceDefaults;
 using Reviews.WebApi.Grpc;
 using Reviews.WebApi.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.AddRedisClient("cache");
+builder.AddRedisClient("cache", settings => settings.DisableHealthChecks = true);
 builder.Services.AddStackExchangeRedisCache(o => o.Configuration = builder.Configuration.GetConnectionString("cache"));
 builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
 builder.Services.AddHealthChecks().AddCheck<RedisHealthCheck>("redis", failureStatus: Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
-
-builder.Host.UseSerilog((ctx, cfg) => cfg
-    .ReadFrom.Configuration(ctx.Configuration)
-    .Enrich.FromLogContext()
-    .WriteTo.Console(outputTemplate:
-        "[{Timestamp:HH:mm:ss} {Level:u3}] [{CorrelationId}] {Message:lj}{NewLine}{Exception}"));
 
 // кожен шар надає власний метод розширення
 builder.Services

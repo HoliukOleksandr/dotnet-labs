@@ -431,7 +431,7 @@ dotnet user-secrets set "Parameters:sql-password" "<сильний-пароль>
 dotnet run --project Platform.AppHost
 ```
 
-AppHost піднімає три бази з постійними томами, усі сервіси, агрегатор і Gateway. Зовнішній клієнт ходить через Gateway; шляхи `/api/orders`, `/api/catalog`, `/api/reviews` проксійовані до сервісів, `/api/overview/products/{id}` повертає зведення товару. Додайте `?orderId=123`, щоб включити замовлення у gRPC-агрегацію. Dashboard Aspire показує логи, трейси, метрики й стан ресурсів.
+AppHost піднімає три бази з постійними томами, усі сервіси, агрегатор і Gateway. Зовнішній клієнт ходить через Gateway; шляхи `/api/orders`, `/api/catalog`, `/api/reviews` проксійовані до сервісів, `/api/overview/products/{id}` повертає gRPC-зведення товару. Додайте `?orderId=123`, щоб включити замовлення. Для порівняння HTTP доступний `/api/overview-http/products/{id}`. Dashboard Aspire показує логи, трейси, метрики й стан ресурсів.
 
 OrdersDb потребує одноразового застосування `db/p1/schema.sql`, `procedures.sql` і `seed.sql`; CatalogDb виконує EF-міграції під час запуску; ReviewsDb створює індекси й тестові документи автоматично.
 

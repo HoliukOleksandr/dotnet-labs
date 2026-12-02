@@ -7,15 +7,14 @@ using Catalog.Dal.Abstractions;
 using Catalog.Dal.Seeding;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
-using Serilog;
 using Serilog.Context;
-using Serilog.Events;
+using Serilog;
 using Catalog.Api.Grpc;
 using Platform.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.AddRedisClient("cache");
+builder.AddRedisClient("cache", settings => settings.DisableHealthChecks = true);
 builder.Services.AddStackExchangeRedisCache(o => o.Configuration = builder.Configuration.GetConnectionString("cache"));
 builder.Services.AddMemoryCache(o => o.SizeLimit = 10_000);
 
@@ -24,14 +23,6 @@ var connectionString = builder.Configuration.GetConnectionString("CatalogDb")
     ?? throw new InvalidOperationException("Connection string 'CatalogDb' is missing");
 builder.Services.AddHealthChecks().AddCheck<Catalog.Api.HealthChecks.RedisHealthCheck>("redis", failureStatus: Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Degraded, tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
 builder.Services.AddHealthChecks().AddSqlServer(connectionString: connectionString, name: "sqlserver", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
-
-// Serilog: структуровані логи; SQL-команди EF Core на рівні Information (видно 1 запит для eager, 2 — для explicit)
-builder.Host.UseSerilog((ctx, cfg) => cfg
-    .ReadFrom.Configuration(ctx.Configuration)
-    .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Information)
-    .Enrich.FromLogContext()
-    .WriteTo.Console(outputTemplate:
-        "[{Timestamp:HH:mm:ss} {Level:u3}] [{CorrelationId}] {RequestPath} {Message:lj}{NewLine}{Exception}"));
 
 builder.Services.AddDbContext<CatalogDbContext>(o => o.UseSqlServer(connectionString));
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
